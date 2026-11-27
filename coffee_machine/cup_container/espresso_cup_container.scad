@@ -26,7 +26,7 @@ part = "all"; // [all: All 4 Components in Square Grid, container: Container Onl
 show_glasses = true;
 
 /* [Glass Dimensions] */
-glass_top_dia       = 58.0;  // Top outer diameter of the glass (mm)
+glass_top_dia       = 59.0;  // Max outer diameter of the glass (mm, updated from 58.0 mm)
 glass_bot_dia       = 42.0;  // Bottom outer diameter of the glass (mm)
 glass_height        = 70.0;  // Total height of a single glass (mm)
 
@@ -40,28 +40,29 @@ total_glasses_stack_height = 120.0; // Total height of stacked cups with separat
 
 /* [Container Wall Thickness & Tolerances] */
 // Mathematical derivation of optimal wall thickness:
-// Taper slope = (58 - 42) / 70 = 16 / 70 ≈ 0.22857 mm dia / mm height
-// Glass diameter at z = 28 mm: 42 + 28 * (16/70) = 48.4 mm
+// Taper slope = (59 - 42) / 70 = 17 / 70 ≈ 0.24286 mm dia / mm height
+// Glass diameter at z = 28 mm: 42 + 28 * (17/70) = 48.8 mm
 // Optimal radial wall thickness = (OD_mating - Glass_dia_at_28) / 2
-//                                = (58.0 - 48.4) / 2 = 4.8 mm
+//                                = (58.0 - 48.8) / 2 = 4.6 mm
 optimal_wall_thickness = (mating_od - (glass_bot_dia + mating_z * ((glass_top_dia - glass_bot_dia) / glass_height))) / 2;
 
-use_computed_thickness = true; // Use exact calculated 4.8 mm wall thickness
-custom_wall_thickness  = 4.8;  // Manual override if use_computed_thickness is false
+use_computed_thickness = true; // Use exact calculated 4.6 mm wall thickness
+custom_wall_thickness  = 4.6;  // Manual override if use_computed_thickness is false
 
 wall_thickness = use_computed_thickness ? optimal_wall_thickness : custom_wall_thickness;
-base_thickness = wall_thickness; // Base floor thickness equals wall thickness (4.8 mm)
+base_thickness = wall_thickness; // Base floor thickness equals wall thickness (4.6 mm)
 
-// 3D printing fit clearance (radial clearance between glass and container inner wall)
-fit_clearance   = 1.4;   // Radial clearance (mm)
-base_hole_dia   = 20.0;  // Center finger push-out hole diameter in container base (0 for solid)
+// 3D printing fit clearance & shrinkage compensation
+print_shrinkage_r  = 0.25;  // Radial allowance for FDM thermal shrinkage & hole undersizing (0.5 mm dia)
+fit_clearance      = 0.75;  // Radial fit clearance beyond shrinkage around max cup diameter (mm)
+vertical_clearance = 2.5;   // Extra axial headroom for Z-shrinkage & glass height variance (mm)
+base_hole_dia      = 20.0;  // Center finger push-out hole diameter in container base (0 for solid)
 
 /* [Container Taper & Bore] */
 // Height of the tapered section of the container inner wall (mm).
-// Default matches glass_height so the taper follows the cup angle exactly.
-// Reduce to e.g. (glass_height - 10) for a shorter taper with more straight cylinder.
-taper_height        = glass_height;                        // Tapered section height (mm)
-id_container_bottom = glass_bot_dia + 2 * fit_clearance;   // Inner diameter at container base (mm)
+// Shortened from glass_height so the straight cylinder starts 15 mm earlier,
+// giving extra room for slight cup taper bulges and separator sleeves.
+taper_height        = glass_height - 15; // Tapered section height (55.0 mm)
 
 /* [Flush Trapezoidal Thread Parameters] */
 thread_pitch        = 6.0;   // Coarse pitch (mm per revolution)
@@ -74,7 +75,7 @@ neck_wall_min       = 1.35;  // Neck wall thickness at thread root (mm, ~4 solid
 lid_roof_thickness  = 5.0;   // Thick solid roof on the lid (sits on bed for plate texture) (mm)
 
 lid_roof_rounding   = 0.8;   // Rounding radius on the roof edge of the lid (top when assembled) (mm)
-container_bottom_rounding = 0.8; // Rounding radius on the bottom edge of the container (mm)
+container_bottom_rounding = 2.0; // Rounding radius on the bottom edge of the container (mm)
 
 /* [Tactile Grip Flutes (Lid & Container)] */
 num_grip_flutes     = 18;    // Number of recessed tactile grip flutes around perimeter
@@ -102,70 +103,93 @@ $fn = 120; // Clean facet resolution (optimal for fast rendering and smooth thre
 // =============================================================================
 // DERIVED GEOMETRY CALCULATIONS
 // =============================================================================
-taper_slope = (glass_top_dia - glass_bot_dia) / glass_height; // 16/70 ≈ 0.22857
+taper_slope = (glass_top_dia - glass_bot_dia) / glass_height; // 17/70 ≈ 0.24286
 
-// Height where the inner tapered section ends and straight cylinder begins
-z_transition = base_thickness + taper_height; // default: 4.8 + 70 = 74.8 mm
+// Height where the inner tapered section ends vs. outer tapered section ends
+z_transition       = base_thickness + taper_height;  // inner taper end (59.6 mm when taper_height = glass_height - 15)
+z_outer_transition = base_thickness + glass_height;  // outer taper end (74.6 mm, matches glass & mating geometry)
 
-// Outer diameter of container cylinder (stable: derived from glass geometry, NOT taper_height)
-// This keeps the shoulder ledge width constant even when taper_height is tweaked.
-od_cylinder   = mating_od + ((base_thickness + glass_height) - mating_z) * taper_slope; // 68.7 mm
-id_cylinder   = glass_top_dia + 2 * fit_clearance;                                       // full bore diameter
+// Separator sleeve derived dimensions (includes radial shrinkage allowance on inner bore)
+sleeve_id_bot     = glass_bot_dia + 2 * (sleeve_clearance + print_shrinkage_r);
+sleeve_id_top     = glass_bot_dia + (sleeve_height * taper_slope) + 2 * (sleeve_clearance + print_shrinkage_r);
+sleeve_od_bot     = sleeve_id_bot + 2 * sleeve_wall_thickness;
+sleeve_od_top     = sleeve_id_top + 2 * sleeve_wall_thickness;
+sleeve_ring_width = (sleeve_id_bot - sleeve_hole_dia) / 2; // Width of annular base ring
 
-// Container bottom outer diameter (at z = 0), derived to maintain constant wall thickness
-// through the tapered section. Increasing id_container_bottom widens od_bottom and
-// reduces the outer taper slope accordingly.
-od_bottom = od_cylinder - (z_transition / taper_height) * (id_cylinder - id_container_bottom); // 51.6 mm default
+// Outer profile stays anchored to mating_od at mating_z and glass taper_slope
+// so shortening the inner taper (taper_height) never drifts the external mating fit.
+od_cylinder         = mating_od + (z_outer_transition - mating_z) * taper_slope; // 69.32 mm
+od_bottom           = mating_od - mating_z * taper_slope;                        // 51.20 mm
+id_cylinder         = glass_top_dia + 2 * (fit_clearance + print_shrinkage_r);   // 61.00 mm (+2.0 mm over 59 mm cup)
+id_container_bottom = max(
+    glass_bot_dia + 2 * (fit_clearance + print_shrinkage_r),
+    sleeve_od_bot + 2 * (0.3 + print_shrinkage_r)
+); // 46.40 mm (clears Sleeve 1 bottom OD 45.30 mm even after shrinkage)
+
+outer_taper_slope = (od_cylinder - od_bottom) / z_outer_transition;      // outer dia slope (= taper_slope)
+actual_mating_od  = od_bottom + mating_z * outer_taper_slope;            // exact 58.0 mm at z = 28 mm
+min_taper_wall    = (od_bottom + z_transition * outer_taper_slope - id_cylinder) / 2;
+base_taper_wall   = (od_bottom + base_thickness * outer_taper_slope - id_container_bottom) / 2;
+assert(min_taper_wall >= 1.5, str("taper_height is too short: minimum wall at z_transition is ", min_taper_wall, " mm (< 1.5 mm)"));
+assert(base_taper_wall >= 1.5, str("id_container_bottom is too wide: wall at base is ", base_taper_wall, " mm (< 1.5 mm)"));
 
 // Radius shortcuts
-r_out = od_cylinder / 2; // 34.348 mm
-r_in  = id_cylinder / 2; // 29.400 mm
+r_out = od_cylinder / 2; // 34.659 mm
+r_in  = id_cylinder / 2; // 30.500 mm
 
-// Glass 2 rim elevation inside container
-cup2_top_z = base_thickness + total_glasses_stack_height; // 4.8 + 120 = 124.8 mm
+// Glass 2 rim elevation inside container (includes bottom Sleeve 1 base shelf)
+cup2_top_z = base_thickness + sleeve_base_thickness + total_glasses_stack_height; // 4.6 + 1.2 + 120 = 125.8 mm
 
 // Threaded Neck & Shoulder Geometry
 h_thread = thread_pitch * thread_turns; // 15.0 mm thread length
 z_shoulder = 105.0; // Height of container shoulder where lid seats flush
-z_neck_top = z_shoulder + h_thread; // 120.0 mm (cup sticks out 4.8mm above neck for easy grabbing)
+z_neck_top = z_shoulder + h_thread; // 120.0 mm
 
-// Center elevation for container grip flutes (centered in the 74.8 - 105.0 mm cylindrical span)
-container_flute_z = (z_transition + z_shoulder) / 2; // 89.9 mm
-container_flute_h = z_shoulder - z_transition - 8.2;
+// Center elevation for container grip flutes (centered in the outer cylindrical span)
+container_flute_z = (z_outer_transition + z_shoulder) / 2;
+container_flute_h = z_shoulder - z_outer_transition - 8.2;
 
 // Thread radial dimensions
-r_neck_root  = r_in + neck_wall_min;                 // 29.4 + 1.35 = 30.75 mm
-r_male_crest = r_neck_root + thread_depth;           // 30.75 + 1.2 = 31.95 mm
-r_lid_major  = r_male_crest + thread_clearance;      // 31.95 + 0.35 = 32.30 mm
-lid_wall_at_thread = r_out - r_lid_major;            // 34.35 - 32.30 = 2.05 mm solid wall
+r_neck_root  = r_in + neck_wall_min;                 // 30.50 + 1.35 = 31.85 mm
+r_male_crest = r_neck_root + thread_depth;           // 31.85 + 1.20 = 33.05 mm
+r_lid_major  = r_male_crest + thread_clearance;      // 33.05 + 0.35 = 33.40 mm
+lid_wall_at_thread = r_out - r_lid_major;            // 34.66 - 33.40 = 1.26 mm solid wall
 
-// Plastic thickness ABOVE the thread:
-// Cup rim is 58.0 mm. Sizing pocket to r = 29.6 mm (D = 59.2 mm) gives generous clearance for the cup
-r_pocket = 29.60;
-lid_wall_above_thread = r_out - r_pocket;            // 34.35 - 29.60 = 4.75 mm SOLID HEAVY-DUTY WALL
+// Lid pocket matches container bore so the 59 mm top cup clears comfortably after shrinkage
+r_pocket = r_in; // 30.50 mm (D = 61.00 mm)
+lid_wall_above_thread = r_out - r_pocket;            // 34.66 - 30.50 = 4.16 mm solid wall
 
 // Flush Lid Dimensions
-cup_reveal_in_lid = max(0, cup2_top_z - z_neck_top + 1.0); // 5.8 mm pocket depth above threads
-lid_total_height  = h_thread + cup_reveal_in_lid + lid_roof_thickness; // ~ 25.8 mm total lid height
+cup_reveal_in_lid  = max(0, cup2_top_z - z_neck_top + vertical_clearance); // 8.3 mm pocket depth above threads
+lid_total_height   = h_thread + cup_reveal_in_lid + lid_roof_thickness;    // 28.3 mm total lid height
+lid_thread_start_z = lid_roof_thickness + cup_reveal_in_lid;               // 13.3 mm
+interior_height    = (z_neck_top + cup_reveal_in_lid) - base_thickness;    // 123.7 mm total internal cavity height
 
-// Separator sleeve derived dimensions
-sleeve_id_bot = glass_bot_dia + 2 * sleeve_clearance;
-sleeve_id_top = glass_bot_dia + (sleeve_height * taper_slope) + 2 * sleeve_clearance;
-sleeve_od_bot = sleeve_id_bot + 2 * sleeve_wall_thickness;
-sleeve_od_top = sleeve_id_top + 2 * sleeve_wall_thickness;
-sleeve_ring_width = (sleeve_id_bot - sleeve_hole_dia) / 2; // Width of annular base ring
+// Lid grip flute vertical center (strictly inside unthreaded solid wall, clear of roof rounding and threads)
+lid_flute_z = (lid_roof_rounding + 1.5 + lid_thread_start_z - 1.0) / 2;
+
+assert(lid_wall_at_thread >= 1.1, str("Lid wall at thread root too thin: ", lid_wall_at_thread, " mm"));
+assert(lid_wall_above_thread - flute_radius >= 1.5, str("Wall behind lid flutes too thin: ", lid_wall_above_thread - flute_radius, " mm"));
+assert(lid_flute_z - lid_flute_h / 2 > lid_roof_rounding && lid_flute_z + lid_flute_h / 2 < lid_thread_start_z,
+    "Lid grip flutes overlap roof rounding or thread cavity!");
 
 // 2x2 Square Grid Center-to-Center Pitch:
-grid_pitch = od_cylinder + square_grid_spacing; // ~ 84.7 mm
-gx = grid_pitch / 2; // ± 42.35 mm from origin
-gy = grid_pitch / 2; // ± 42.35 mm from origin
+grid_pitch = od_cylinder + square_grid_spacing; // ~ 85.3 mm
+gx = grid_pitch / 2; // ± 42.66 mm from origin
+gy = grid_pitch / 2; // ± 42.66 mm from origin
 
 // Console diagnostics
 echo("==================================================");
 echo(str("Container Bottom OD:        ", od_bottom, " mm"));
-echo(str("Mating OD (at z = 28mm):    ", mating_od, " mm"));
-echo(str("Taper Transition z:         ", z_transition, " mm"));
+echo(str("Container Bottom ID:        ", id_container_bottom, " mm (Sleeve 1 OD: ", sleeve_od_bot, " mm)"));
+echo(str("Mating OD (at z = 28mm):    ", actual_mating_od, " mm"));
+echo(str("Inner Taper Transition z:   ", z_transition, " mm"));
+echo(str("Outer Taper Transition z:   ", z_outer_transition, " mm"));
+echo(str("Container Bore ID:          ", id_cylinder, " mm (Shrinkage r: ", print_shrinkage_r, " mm)"));
+echo(str("Lid Pocket ID:              ", r_pocket * 2, " mm"));
+echo(str("Interior Height:            ", interior_height, " mm (Stack+Sleeve: ", total_glasses_stack_height + sleeve_base_thickness, " mm)"));
 echo(str("Cylinder OD (Container&Lid):", od_cylinder, " mm"));
+echo(str("Min Wall at Inner Taper:    ", min_taper_wall, " mm"));
 echo(str("Container Shoulder z:       ", z_shoulder, " mm"));
 echo(str("Thread Profile:             BOSL2 Trapezoidal (", thread_angle, "° flanks)"));
 echo(str("Thread Depth:               ", thread_depth, " mm"));
@@ -175,12 +199,13 @@ echo(str("Lid Wall ABOVE Thread:      ", lid_wall_above_thread, " mm (Solid Heav
 echo(str("Lid Roof Thickness:         ", lid_roof_thickness, " mm (Solid Plate Surface)"));
 echo(str("Grip Flute Depth:           ", flute_radius, " mm"));
 echo(str("Wall Behind Flute:          ", lid_wall_above_thread - flute_radius, " mm (Solid Plastic)"));
+echo(str("Lid Flute z-span:           ", lid_flute_z - lid_flute_h / 2, " .. ", lid_flute_z + lid_flute_h / 2, " mm (Threads start: ", lid_thread_start_z, " mm)"));
 echo(str("Total Lid Height:           ", lid_total_height, " mm"));
 echo(str("Lid Roof Edge Rounding:     ", lid_roof_rounding, " mm (BOSL2 torus fillet)"));
-echo(str("Container Bottom Rounding:  ", container_bottom_rounding, " mm (BOSL2 torus fillet)"));
+echo(str("Container Bottom Rounding:  ", container_bottom_rounding, " mm (45° printable fillet)"));
 echo(str("Lid Print Orientation:      UPSIDE DOWN (flat top roof on z=0 for bed texture)"));
 echo(str("Square Grid Footprint:      ", grid_pitch + od_cylinder, " x ", grid_pitch + od_cylinder, " mm"));
-echo(str("Container Flute Height:      ", container_flute_h," mm"));
+echo(str("Container Flute Height:     ", container_flute_h, " mm"));
 echo("==================================================");
 
 // =============================================================================
@@ -229,62 +254,64 @@ module female_thread_cavity() {
 // =============================================================================
 // CONTAINER BODY MODULE (With Cylindrical Section Grip Flutes)
 // =============================================================================
+// Exact 2D 45°-limited printable bottom fillet tangent to z=0 (via 45° chamfer)
+// and C1-tangent to an outer tapered wall starting at (r_bottom, 0) with radial slope slope_rad.
+function printable_bottom_fillet(r_bottom, slope_rad, R, steps = 24) =
+    R <= 0 ? [[r_bottom, 0]] :
+    let(
+        hyp       = sqrt(1 + slope_rad * slope_rad),
+        r_c       = r_bottom - R * (hyp - slope_rad),
+        z_c       = R,
+        ang_start = -45,
+        ang_end   = -atan(slope_rad),
+        r_base    = r_c + R * (sqrt(2) - 1)
+    )
+    assert(r_base > base_hole_dia / 2, "container_bottom_rounding is too large for base_hole_dia")
+    [
+        [r_base, 0],
+        for (i = [0 : steps])
+            let(a = ang_start + (ang_end - ang_start) * i / steps)
+            [r_c + R * cos(a), z_c + R * sin(a)]
+    ];
+
 module container_body() {
-    intersection() {
-        difference() {
-            union() {
-                // 1. Revolved main body from base up to shoulder (zero-thickness-safe)
-                profile_to_shoulder = [
-                    [base_hole_dia / 2, 0],
-                    [od_bottom / 2, 0],
-                    [r_out, z_transition],
-                    [r_out, z_shoulder],
-                    [r_neck_root, z_shoulder],
-                    [r_in, z_shoulder],
-                    [r_in, z_transition],
-                    [id_container_bottom / 2, base_thickness],
-                    [base_hole_dia / 2, base_thickness]
-                ];
-                rotate_extrude() polygon(profile_to_shoulder);
+    difference() {
+        union() {
+            // 1. Revolved main body from base up to shoulder (zero-thickness-safe)
+            profile_to_shoulder = [
+                [base_hole_dia / 2, 0],
+                each printable_bottom_fillet(od_bottom / 2, outer_taper_slope / 2, container_bottom_rounding),
+                [r_out, z_outer_transition],
+                [r_out, z_shoulder],
+                [r_neck_root, z_shoulder],
+                [r_in, z_shoulder],
+                [r_in, z_transition],
+                [id_container_bottom / 2, base_thickness],
+                [base_hole_dia / 2, base_thickness]
+            ];
+            rotate_extrude() polygon(profile_to_shoulder);
 
-                // 2. Threaded neck extending above shoulder
-                translate([0, 0, z_shoulder]) {
-                    difference() {
-                        male_thread();
-                        // Internal through-bore
-                        translate([0, 0, -1])
-                            cylinder(h = h_thread + 2, d = id_cylinder);
-                        // Entry chamfer on top inner rim
-                        translate([0, 0, h_thread - 1.0])
-                            cylinder(h = 1.1, d1 = id_cylinder, d2 = id_cylinder + 2.0);
-                        // Exterior lead-in chamfer on top rim of male thread
-                        translate([0, 0, h_thread - 1.0])
-                            difference() {
-                                cylinder(h = 1.1, d = r_male_crest * 2 + 2.0);
-                                cylinder(h = 1.2, d1 = r_male_crest * 2 - 2.0, d2 = r_neck_root * 2);
-                            }
-                    }
-                }
-            }
-
-            // 3. Recessed grip flutes placed strictly in the cylindrical section
-            if (num_grip_flutes > 0) {
-                for (i = [0 : num_grip_flutes - 1]) {
-                    rotate([0, 0, i * (360 / num_grip_flutes)])
-                        translate([r_out, 0, container_flute_z])
-                            flute_cutter(container_flute_h, flute_radius);
+            // 2. Threaded neck extending above shoulder
+            translate([0, 0, z_shoulder]) {
+                difference() {
+                    male_thread();
+                    // Internal through-bore
+                    translate([0, 0, -1])
+                        cylinder(h = h_thread + 2, d = id_cylinder);
+                    // Entry chamfer on top inner rim (male_thread() uses blunt_start = true for thread lead-in)
+                    translate([0, 0, h_thread - 1.0])
+                        cylinder(h = 1.1, d1 = id_cylinder, d2 = id_cylinder + 2.0);
                 }
             }
         }
 
-        // Rounded bottom-edge mask: flat disc + torus fillet + upper cylinder
-        union() {
-            translate([0, 0, -1])
-                cylinder(h = container_bottom_rounding + 1, d = (od_bottom / 2 - container_bottom_rounding) * 2);
-            translate([0, 0, container_bottom_rounding])
-                torus(r_maj = od_bottom / 2 - container_bottom_rounding, r_min = container_bottom_rounding, center = true);
-            translate([0, 0, container_bottom_rounding])
-                cylinder(h = z_shoulder + h_thread + 1, d = od_cylinder);
+        // 3. Recessed grip flutes placed strictly in the cylindrical section
+        if (num_grip_flutes > 0) {
+            for (i = [0 : num_grip_flutes - 1]) {
+                rotate([0, 0, i * (360 / num_grip_flutes)])
+                    translate([r_out, 0, container_flute_z])
+                        flute_cutter(container_flute_h, flute_radius);
+            }
         }
     }
 }
@@ -292,32 +319,34 @@ module container_body() {
 // =============================================================================
 // FLUSH THREADED LID MODULE (Print-Optimized: Flat Top Roof on Build Plate)
 // =============================================================================
-// Thick 4.75 mm wall and 5.0 mm solid roof above the thread guarantee zero breakthrough.
+// Thick wall and 5.0 mm solid roof above the thread guarantee zero breakthrough.
 module flush_lid() {
+    lid_bevel_h = (r_neck_root + thread_clearance) - r_pocket;
+
     intersection() {
         difference() {
-            // Outer cylinder (exact same outer diameter as container: 68.7 mm)
+            // Outer cylinder (exact same outer diameter as container)
             cylinder(h = lid_total_height, d = od_cylinder);
 
             // Matching recessed vertical grip flutes with rounded ends
             if (num_grip_flutes > 0) {
                 for (i = [0 : num_grip_flutes - 1]) {
                     rotate([0, 0, i * (360 / num_grip_flutes)])
-                        translate([r_out, 0, lid_roof_thickness + flute_height_target()])
+                        translate([r_out, 0, lid_flute_z])
                             flute_cutter(lid_flute_h, flute_radius);
                 }
             }
 
-            // Cup pocket (D = 59.2 mm, leaving 4.75 mm solid wall above the thread!)
+            // Cup pocket (matches container bore so 59 mm top cup clears cleanly)
             translate([0, 0, lid_roof_thickness - 0.1])
                 cylinder(h = cup_reveal_in_lid + 0.2, r = r_pocket);
 
             // 45° internal transition bevel from pocket to thread cavity
-            translate([0, 0, lid_roof_thickness + cup_reveal_in_lid - 1.0])
-                cylinder(h = 1.1, r1 = r_pocket, r2 = r_neck_root + thread_clearance);
+            translate([0, 0, lid_thread_start_z - lid_bevel_h])
+                cylinder(h = lid_bevel_h + 0.1, r1 = r_pocket, r2 = r_neck_root + thread_clearance);
 
             // Thread cavity (opens up to top of lid)
-            translate([0, 0, lid_roof_thickness + cup_reveal_in_lid])
+            translate([0, 0, lid_thread_start_z])
                 female_thread_cavity();
 
             // Lead-in entry chamfer at open rim
@@ -336,9 +365,6 @@ module flush_lid() {
         }
     }
 }
-
-// Helper for flute vertical placement in lid
-function flute_height_target() = lid_flute_h / 2 + 1.0;
 
 // =============================================================================
 // PROTECTIVE SEPARATOR SLEEVE MODULE (With Large Base Hole & Support Ring)
@@ -397,19 +423,24 @@ module sleeve_slit_cutter() {
 // GHOST VISUALIZER OF CUPS & SLEEVE (Preview Only)
 // =============================================================================
 module ghost_assembly() {
-    // Cup 1 (resting on container floor)
-    color([0.2, 0.6, 1.0, 0.35])
-        translate([0, 0, base_thickness])
-            cylinder(h = glass_height, d1 = glass_bot_dia, d2 = glass_top_dia);
-
-    // Separator sleeve sitting on Cup 2 bottom
+    // Separator sleeve 1 (resting on container floor, cushioning Cup 1)
     color([1.0, 0.5, 0.2, 0.7])
-        translate([0, 0, base_thickness + (total_glasses_stack_height - glass_height) - sleeve_base_thickness])
+        translate([0, 0, base_thickness])
             separator_sleeve();
 
-    // Cup 2 (nested inside Cup 1 and inside separator sleeve)
+    // Cup 1 (resting inside Sleeve 1 shelf)
     color([0.2, 0.6, 1.0, 0.35])
-        translate([0, 0, base_thickness + (total_glasses_stack_height - glass_height)])
+        translate([0, 0, base_thickness + sleeve_base_thickness])
+            cylinder(h = glass_height, d1 = glass_bot_dia, d2 = glass_top_dia);
+
+    // Separator sleeve 2 sitting on Cup 2 bottom
+    color([1.0, 0.5, 0.2, 0.7])
+        translate([0, 0, base_thickness + sleeve_base_thickness + (total_glasses_stack_height - glass_height) - sleeve_base_thickness])
+            separator_sleeve();
+
+    // Cup 2 (nested inside Cup 1 and inside separator sleeve 2)
+    color([0.2, 0.6, 1.0, 0.35])
+        translate([0, 0, base_thickness + sleeve_base_thickness + (total_glasses_stack_height - glass_height)])
             cylinder(h = glass_height, d1 = glass_bot_dia, d2 = glass_top_dia);
 }
 
